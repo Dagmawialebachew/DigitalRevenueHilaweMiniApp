@@ -1035,18 +1035,7 @@ export default function LedgerView() {
                   </div>
                 </div>
 
-                <div className="space-y-2 text-xs text-slate-300">
-                  <p className="font-bold text-white">Why 15% (Not VAT)?</p>
-                  <p className="text-[11px] text-slate-400">
-                    <strong className="text-emerald-400">0% VAT:</strong> VAT only starts past 2,000,000 ETB/year.
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    <strong className="text-amber-300">15% Creator Tax:</strong> Regulation 597/2026 applies 15% on online sales above 50,000 ETB/year.
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    <strong className="text-cyan-300">Safe Cushion:</strong> Cash sits in our bank until filing.
-                  </p>
-                </div>
+               
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.06] text-center font-mono">

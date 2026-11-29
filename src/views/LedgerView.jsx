@@ -20,7 +20,7 @@ export default function LedgerView() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('settlements'); // 'settlements' | 'tax'
   const [mode, setMode] = useState('payout'); // 'payout' | 'expense'
-  const [expenseCategory, setExpenseCategory] = useState('infra'); // 'infra' | 'video_production'
+  const [expenseCategory, setExpenseCategory] = useState('infra');
   const [deductionsInput, setDeductionsInput] = useState('0');
   const [applyTax, setApplyTax] = useState(true);
   const [taxRatePct, setTaxRatePct] = useState('15');
@@ -63,8 +63,11 @@ export default function LedgerView() {
   const [history, setHistory] = useState([]);
   const [historyError, setHistoryError] = useState(null);
   const [historyFilter, setHistoryFilter] = useState('all'); // 'all' | 'payout' | 'expense' | 'tax'
+
   const chartCanvasRef = useRef(null);
   const chartInstanceRef = useRef(null);
+  const taxChartCanvasRef = useRef(null);
+  const taxChartInstanceRef = useRef(null);
 
   const fetchLedger = async () => {
     setLoading(true);
@@ -77,11 +80,8 @@ export default function LedgerView() {
       if (pendingRes.status === 'fulfilled' && pendingRes.value && !pendingRes.value.error) {
         setPendingData((prev) => ({ ...prev, ...pendingRes.value }));
         setDeductionsInput(String(pendingRes.value.pending_deductions || 0));
-      } else {
-        const errMsg = pendingRes.status === 'rejected' ? pendingRes.reason?.message : pendingRes.value?.error;
-        if (pendingRes.status === 'rejected') {
-          toast(`Could not load live balances: ${errMsg || 'server unreachable'}`, 'error');
-        }
+      } else if (pendingRes.status === 'rejected') {
+        toast(`Could not load live balances: ${pendingRes.reason?.message || 'server unreachable'}`, 'error');
       }
 
       if (historyRes.status === 'fulfilled' && Array.isArray(historyRes.value)) {
@@ -89,10 +89,8 @@ export default function LedgerView() {
         setHistoryError(null);
       } else {
         const histErrMsg =
-          historyRes.status === 'rejected'
-            ? historyRes.reason?.message
-            : 'Unable to load payout history';
-        setHistoryError(histErrMsg || 'Unable to load payout history');
+          historyRes.status === 'rejected' ? historyRes.reason?.message : 'Unable to load history';
+        setHistoryError(histErrMsg || 'Unable to load history');
         toast(`Could not load history: ${histErrMsg || 'server unreachable'}`, 'error');
       }
     } catch (err) {
@@ -106,7 +104,7 @@ export default function LedgerView() {
     fetchLedger();
   }, []);
 
-  // Live stream calculations (15% tax per stream before splitting, expenses on Digital Products)
+  // Per-stream calculations (15% tax deducted per stream before splitting)
   const rawProdGross = Number(pendingData.products_stream?.gross || 0);
   const carryoverAmt = Number(pendingData.product_carryover || 0);
   const carryoverSkipped = excludeCarryover && carryoverAmt > 0 ? carryoverAmt : 0;
@@ -137,7 +135,7 @@ export default function LedgerView() {
   const liveClubNet = clubAfterTax;
   const liveMealNet = mealAfterTax;
 
-  // Partner shares
+  // Partner splits
   const liveProdCoach = Math.round(liveProdNet * 0.7 * 100) / 100;
   const liveProdDag = Math.max(0, Math.round((liveProdNet - liveProdCoach) * 100) / 100);
 
@@ -161,7 +159,7 @@ export default function LedgerView() {
   const totalDagShare = Math.round((liveProdDag + liveClubDag + liveMealDag) * 100) / 100;
   const totalNetDistributable = Math.round((liveProdNet + liveClubNet + liveMealNet) * 100) / 100;
 
-  // Partner tax shares
+  // Partner shares of the tax hold
   const prodCoachTax = Math.round(prodTax * 0.7 * 100) / 100;
   const prodDagTax = Math.round((prodTax - prodCoachTax) * 100) / 100;
   const clubCoachTax = Math.round(clubTax * clubCoachRate * 100) / 100;
@@ -171,7 +169,7 @@ export default function LedgerView() {
   const totalCoachTax = Math.round((prodCoachTax + clubCoachTax + mealCoachTax) * 100) / 100;
   const totalDagTax = Math.round((totalTaxHold - totalCoachTax) * 100) / 100;
 
-  // Vault totals (money already sitting in bank + live pending hold)
+  // Vault totals
   const vault = pendingData.tax_reserve?.vault || {};
   const recordedTaxHeld = Number(vault.total_tax_held || 0);
   const recordedTaxPaid = Number(vault.total_tax_paid || 0);
@@ -180,10 +178,9 @@ export default function LedgerView() {
   const recordedCoachTax = Number(vault.coach_tax_held || 0);
   const recordedDagTax = Number(vault.dagmawi_tax_held || 0);
 
-  // Open unsettled expense rows for itemized PDF
   const openExpenses = history.filter((item) => item.entry_type === 'expense_only' && !item.settled_by_payout_id);
 
-  // Trend chart (re-renders cleanly when returning to Settlements tab)
+  // Payout trend line chart (Settlements tab)
   useEffect(() => {
     if (activeTab !== 'settlements' || !chartCanvasRef.current) return;
     if (chartInstanceRef.current) chartInstanceRef.current.destroy();
@@ -221,25 +218,14 @@ export default function LedgerView() {
             backgroundColor: 'rgba(9, 10, 15, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.1)',
             borderWidth: 1,
-            titleFont: { family: 'Plus Jakarta Sans', size: 12, weight: 'bold' },
-            bodyFont: { family: 'JetBrains Mono', size: 11 },
-            callbacks: {
-              label: (context) => ` ${Number(context.raw).toLocaleString()} ETB`,
-            },
+            callbacks: { label: (c) => ` ${Number(c.raw).toLocaleString()} ETB` },
           },
         },
         scales: {
-          x: {
-            grid: { display: false },
-            ticks: { color: '#64748b', font: { family: 'Plus Jakarta Sans', size: 10 } },
-          },
+          x: { grid: { display: false }, ticks: { color: '#64748b', font: { size: 10 } } },
           y: {
             grid: { color: 'rgba(255,255,255,0.04)' },
-            ticks: {
-              color: '#64748b',
-              font: { family: 'JetBrains Mono', size: 10 },
-              callback: (v) => `${(v / 1000).toFixed(0)}k`,
-            },
+            ticks: { color: '#64748b', font: { size: 10 }, callback: (v) => `${(v / 1000).toFixed(0)}k` },
           },
         },
       },
@@ -250,12 +236,53 @@ export default function LedgerView() {
     };
   }, [pendingData, activeTab, totalNetDistributable]);
 
-  // Execute payout or expense
+  // Tax breakdown doughnut chart (Tax tab visual illustration)
+  useEffect(() => {
+    if (activeTab !== 'tax' || !taxChartCanvasRef.current) return;
+    if (taxChartInstanceRef.current) taxChartInstanceRef.current.destroy();
+
+    const ctx = taxChartCanvasRef.current.getContext('2d');
+    taxChartInstanceRef.current = new Chart(ctx, {
+      type: 'doughnut',
+      data: {
+        labels: ['Coach Take-Home', 'Dagmawi Take-Home', 'Expenses', `${parsedTaxPct}% Tax Reserve`],
+        datasets: [
+          {
+            data: [totalCoachShare, totalDagShare, enteredDeduction, totalTaxHold],
+            backgroundColor: ['#34d399', '#22d3ee', '#fb7185', '#fbbf24'],
+            borderWidth: 0,
+            hoverOffset: 6,
+            borderRadius: 6,
+            spacing: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '72%',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: 'rgba(9, 10, 15, 0.95)',
+            borderColor: 'rgba(255, 255, 255, 0.1)',
+            borderWidth: 1,
+            callbacks: { label: (c) => ` ${fmt(c.raw)} ETB` },
+          },
+        },
+      },
+    });
+
+    return () => {
+      if (taxChartInstanceRef.current) taxChartInstanceRef.current.destroy();
+    };
+  }, [activeTab, totalCoachShare, totalDagShare, enteredDeduction, totalTaxHold, parsedTaxPct]);
+
   const handleExecuteSettlement = async () => {
     setSubmitting(true);
     try {
       if (mode === 'payout') {
-        const payload = {
+        await api.confirmPayout({
           entry_type: 'payout',
           products_amount: prodGross,
           club_amount: clubGross,
@@ -264,19 +291,18 @@ export default function LedgerView() {
           tax_rate: taxRate,
           note:
             memoNote ||
-            `Partner Payout (${applyTax ? `${parsedTaxPct}% tax held per stream` : '0% tax held'}${
-              carryoverSkipped > 0 ? ', excludes 4k Oct hold' : ''
+            `Partner Payout (${applyTax ? `${parsedTaxPct}% tax held` : '0% tax'}${
+              carryoverSkipped > 0 ? ', excl. 4k hold' : ''
             })`,
-        };
-        await api.confirmPayout(payload);
-        toast('Payout saved and tax hold updated!', 'success');
+        });
+        toast('Payout saved!', 'success');
         setMemoNote('');
         setDeductionsInput('0');
         fetchLedger();
       } else {
         const amount = parseFloat(expenseAmount) || 0;
         if (amount <= 0) {
-          toast('Please enter an expense amount above 0', 'error');
+          toast('Enter an amount above 0', 'error');
           setSubmitting(false);
           return;
         }
@@ -298,11 +324,10 @@ export default function LedgerView() {
     }
   };
 
-  // Record actual payment sent to Ethiopian tax office
   const handleRecordTaxPayment = async () => {
     const amount = parseFloat(taxPayAmount) || 0;
     if (amount <= 0) {
-      toast('Enter the tax amount paid to the tax office', 'error');
+      toast('Enter the tax amount paid', 'error');
       return;
     }
     setSubmitting(true);
@@ -310,20 +335,19 @@ export default function LedgerView() {
       await api.confirmPayout({
         entry_type: 'tax_payment',
         amount,
-        note: taxPayNote || 'Digital Income Tax payment to tax office',
+        note: taxPayNote || 'Income tax payment to tax office',
       });
-      toast(`Recorded ${fmt(amount)} ETB tax payment!`, 'success');
+      toast(`Saved ${fmt(amount)} ETB tax payment!`, 'success');
       setTaxPayAmount('');
       setTaxPayNote('');
       fetchLedger();
     } catch (err) {
-      toast(err.message || 'Error recording tax payment', 'error');
+      toast(err.message || 'Error saving tax payment', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Download latest 1-page calculation PDF (exact match to Chrome layout)
   const handleDownloadPendingStatement = () => {
     const startLabel = pendingData.last_payout_at
       ? new Date(pendingData.last_payout_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -366,7 +390,7 @@ export default function LedgerView() {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
-      })} payout`
+      })}`
     : 'Current cycle';
 
   const latestPayoutId = history.find((item) => item.entry_type === 'payout')?.id;
@@ -381,25 +405,32 @@ export default function LedgerView() {
     (item) => item.entry_type === 'tax_payment' || (item.entry_type === 'payout' && Number(item.tax_withheld || 0) > 0)
   );
 
+  // Percentage shares for the Tax tab visual bar
+  const pctCoach = totalPendingGross > 0 ? (totalCoachShare / totalPendingGross) * 100 : 0;
+  const pctDag = totalPendingGross > 0 ? (totalDagShare / totalPendingGross) * 100 : 0;
+  const pctBurn = totalPendingGross > 0 ? (enteredDeduction / totalPendingGross) * 100 : 0;
+  const pctTax = totalPendingGross > 0 ? (totalTaxHold / totalPendingGross) * 100 : 0;
+
   return (
-    <div className="space-y-6 md:space-y-7 animate-fade-in pb-12">
-      {/* Top Control Bar & Sub-Tabs */}
-      <div className="premium-card p-5 sm:p-6 bg-gradient-to-r from-slate-900/90 via-slate-900/60 to-slate-950/80 border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="space-y-6 animate-fade-in pb-12">
+      {/* Clean Top Bar with Sub-Tabs */}
+      <div className="premium-card p-5 sm:p-6 border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              Live
-            </span>
-            <span className="text-xs text-slate-400 font-mono">{sinceLabel}</span>
+          <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
+            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span>{sinceLabel}</span>
+            {carryoverSkipped > 0 && (
+              <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-slate-300 text-[10px]">
+                Excl. 4k Oct hold
+              </span>
+            )}
           </div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mt-2">
-            Money &amp; Payouts
+          <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mt-1.5">
+            {activeTab === 'settlements' ? 'Payout Summary' : 'Income Tax & Reserve'}
           </h2>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Sub-Tab Switcher */}
+        <div className="flex items-center gap-2.5 flex-wrap">
           <div
             role="tablist"
             aria-label="Financials sections"
@@ -411,7 +442,7 @@ export default function LedgerView() {
               onClick={() => setActiveTab('settlements')}
               className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                 activeTab === 'settlements'
-                  ? 'bg-white/[0.12] text-white shadow-sm border border-white/[0.12]'
+                  ? 'bg-white/[0.12] text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -424,13 +455,13 @@ export default function LedgerView() {
               onClick={() => setActiveTab('tax')}
               className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                 activeTab === 'tax'
-                  ? 'bg-amber-500/20 text-amber-300 shadow-sm border border-amber-500/30'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <i className="fa-solid fa-vault text-amber-400 text-[11px]"></i>
-              <span>Tax Reserve</span>
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/25 tabular-nums">
+              <i className="fa-solid fa-landmark text-amber-400 text-[11px]"></i>
+              <span>Tax</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-amber-500/15 text-amber-300 tabular-nums">
                 {fmtShort(projectedVaultBalance)} Br
               </span>
             </button>
@@ -441,7 +472,7 @@ export default function LedgerView() {
             className="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-semibold text-white flex items-center gap-2 transition-all cursor-pointer active:scale-95"
           >
             <i className="fa-solid fa-file-pdf text-rose-400"></i>
-            <span>Download PDF</span>
+            <span>PDF</span>
           </button>
 
           <button
@@ -449,345 +480,195 @@ export default function LedgerView() {
             disabled={loading}
             aria-label="Refresh financials"
             className="p-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-xs text-slate-300 hover:text-white transition-all cursor-pointer"
-            title="Refresh"
           >
             <i className={`fa-solid fa-rotate-right ${loading ? 'animate-spin text-cyan-400' : ''}`}></i>
           </button>
         </div>
       </div>
 
-      {/* Live Calculation Controls Strip (Carryover & 15% Tax Hold Synced Across Both Tabs) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white/[0.02] border border-white/[0.06]">
-        <div className="flex items-center gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setApplyTax((v) => !v)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-2 ${
-              applyTax
-                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white'
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${applyTax ? 'bg-amber-400' : 'bg-slate-600'}`}></span>
-            <span>{applyTax ? `${parsedTaxPct}% Tax Held Before Split` : 'Tax Hold Off (0%)'}</span>
-          </button>
-
-          {carryoverAmt > 0 && (
-            <button
-              type="button"
-              onClick={() => setExcludeCarryover((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-2 ${
-                excludeCarryover
-                  ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
-                  : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${excludeCarryover ? 'bg-cyan-400' : 'bg-slate-600'}`}></span>
-              <span>
-                {excludeCarryover
-                  ? `4,000 ETB Oct Hold: Excluded`
-                  : `4,000 ETB Oct Hold: Included`}
-              </span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span>Tax Rate:</span>
-          <input
-            type="number"
-            min="0"
-            max="50"
-            step="0.5"
-            value={taxRatePct}
-            disabled={!applyTax}
-            onChange={(e) => setTaxRatePct(e.target.value)}
-            className="w-16 bg-black/40 border border-white/[0.1] rounded-lg px-2 py-1 text-xs font-mono text-amber-300 text-center outline-none focus:border-amber-500/50 disabled:opacity-40"
-          />
-          <span>%</span>
-        </div>
-      </div>
-
       {/* ===================================================================== */}
-      {/* SUB-TAB 1: SETTLEMENTS                                                */}
+      {/* SUB-TAB 1: SETTLEMENTS (CLEAN & CLUTTER-FREE)                         */}
       {/* ===================================================================== */}
       {activeTab === 'settlements' && (
         <div className="space-y-6">
-          {/* Top 4 KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-            <div className="premium-card p-6 border-white/[0.08]">
-              <div className="flex items-center justify-between text-xs text-slate-400 font-medium">
-                <span>Gross Sales</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  {prodCount + clubCount + mealCount} orders
-                </span>
-              </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-2 font-mono tabular-nums whitespace-nowrap">
-                {fmt(totalPendingGross)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
+          {/* 4 Simple Top Numbers */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="premium-card p-5 border-white/[0.08]">
+              <p className="text-xs text-slate-400 font-medium">Total Sales</p>
+              <h3 className="text-2xl font-black text-white mt-1.5 font-mono tabular-nums">
+                {fmt(totalPendingGross)} <span className="text-xs font-sans font-normal text-slate-400">ETB</span>
               </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <span className="text-emerald-400 font-medium">{fmtShort(prodGross)} Prod</span>
-                <span>•</span>
-                <span className="text-purple-400 font-medium">{fmtShort(clubGross)} Club</span>
-                <span>•</span>
-                <span className="text-amber-400 font-medium">{fmtShort(mealGross)} Meals</span>
-              </p>
+              <p className="text-[11px] text-slate-500 mt-2">{prodCount + clubCount + mealCount} orders</p>
             </div>
 
-            <div className="premium-card p-6 border-rose-500/20 bg-gradient-to-br from-rose-500/[0.03] to-transparent">
-              <div className="flex items-center justify-between text-xs text-rose-400 font-medium">
-                <span>Tax Hold &amp; Expenses</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/10 text-rose-300 border border-rose-500/20">
-                  {applyTax ? `${parsedTaxPct}% + Burn` : 'Burn Only'}
-                </span>
-              </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-rose-400 tracking-tight mt-2 font-mono tabular-nums whitespace-nowrap">
-                -{fmt(totalTaxHold + enteredDeduction)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
+            <div className="premium-card p-5 border-rose-500/20">
+              <p className="text-xs text-rose-400 font-medium">Expenses</p>
+              <h3 className="text-2xl font-black text-rose-400 mt-1.5 font-mono tabular-nums">
+                -{fmt(enteredDeduction)} <span className="text-xs font-sans font-normal text-slate-400">ETB</span>
               </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                Tax: -{fmt(totalTaxHold)} • Burn: -{fmt(enteredDeduction)}
-              </p>
+              <p className="text-[11px] text-slate-500 mt-2">{openExpenses.length} open items</p>
             </div>
 
-            <div className="premium-card p-6 border-amber-500/20 bg-gradient-to-br from-amber-500/[0.03] to-transparent">
-              <div className="flex items-center justify-between text-xs text-amber-400 font-medium">
-                <span>Coach Hilawe Take-Home</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  {totalNetDistributable > 0 ? ((totalCoachShare / totalNetDistributable) * 100).toFixed(1) : '68.0'}% of Net
-                </span>
-              </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-2 font-mono tabular-nums whitespace-nowrap">
-                {fmt(totalCoachShare)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                {fmt(liveProdCoach)} + {fmt(liveClubCoach)} + {fmt(liveMealCoach)}
-              </p>
-            </div>
-
-            <div className="premium-card p-6 border-cyan-500/20 bg-gradient-to-br from-cyan-500/[0.03] to-transparent">
-              <div className="flex items-center justify-between text-xs text-cyan-400 font-medium">
-                <span>Dagmawi Take-Home</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  {totalNetDistributable > 0 ? ((totalDagShare / totalNetDistributable) * 100).toFixed(1) : '32.0'}% of Net
-                </span>
-              </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-2 font-mono tabular-nums whitespace-nowrap">
-                {fmt(totalDagShare)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                {fmt(liveProdDag)} + {fmt(liveClubDag)} + {fmt(liveMealDag)}
-              </p>
-            </div>
-          </div>
-
-          {/* 3 Stream Breakdown Cards */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
-            {/* Stream A: Digital Products */}
-            <div className="premium-card p-6 sm:p-7 flex flex-col justify-between border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.03] via-slate-900/40 to-transparent">
-              <div>
-                <div className="flex items-center gap-3 mb-5">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-                    <i className="fa-solid fa-dumbbell text-base"></i>
-                  </div>
-                  <div>
-                    <h4 className="text-base font-bold text-white tracking-tight">Digital Products</h4>
-                    <p className="text-[11px] text-slate-400">{prodCount} paid orders • 70% / 30% split</p>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-black/30 border border-white/[0.06] p-4 mb-5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Gross Sales</span>
-                    <span className="text-white font-bold font-mono tabular-nums">{fmt(prodGross)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-amber-300">{applyTax ? `${parsedTaxPct}% Tax Hold` : 'Tax Hold'}</span>
-                    <span className="text-amber-300 font-bold font-mono tabular-nums">
-                      {prodTax > 0 ? `-${fmt(prodTax)}` : '0.00'} ETB
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-rose-400">Expenses (Servers &amp; Video)</span>
-                    <span className="text-rose-400 font-bold font-mono tabular-nums">
-                      {enteredDeduction > 0 ? `-${fmt(enteredDeduction)}` : '0.00'} ETB
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2.5 border-t border-emerald-500/20 bg-emerald-500/[0.04] -mx-4 -mb-4 p-4 rounded-b-2xl">
-                    <div>
-                      <p className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider">Net to Split</p>
-                      <p className="text-[10px] text-emerald-400/70">After tax &amp; expenses</p>
-                    </div>
-                    <p className="text-lg font-black text-emerald-400 font-mono tabular-nums">{fmt(liveProdNet)} ETB</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Coach Hilawe (70%)</span>
-                    <span className="text-white font-mono font-bold tabular-nums">{fmt(liveProdCoach)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Dagmawi (30%)</span>
-                    <span className="text-cyan-400 font-mono font-bold tabular-nums">{fmt(liveProdDag)} ETB</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Stream B: Transformation Club */}
-            <div className="premium-card p-6 sm:p-7 flex flex-col justify-between border-purple-500/20 bg-gradient-to-br from-purple-500/[0.03] via-slate-900/40 to-transparent">
-              <div>
-                <div className="flex items-center gap-3 mb-5">
-                  <div className="w-10 h-10 rounded-xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 shrink-0">
-                    <i className="fa-solid fa-users text-base"></i>
-                  </div>
-                  <div>
-                    <h4 className="text-base font-bold text-white tracking-tight">Transformation Club</h4>
-                    <p className="text-[11px] text-slate-400">
-                      {clubCount} subscriptions • {isClubMature ? '65% / 35%' : '60% / 40%'} split
-                    </p>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-black/30 border border-white/[0.06] p-4 mb-5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Gross Subscriptions</span>
-                    <span className="text-white font-bold font-mono tabular-nums">{fmt(clubGross)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-amber-300">{applyTax ? `${parsedTaxPct}% Tax Hold` : 'Tax Hold'}</span>
-                    <span className="text-amber-300 font-bold font-mono tabular-nums">
-                      {clubTax > 0 ? `-${fmt(clubTax)}` : '0.00'} ETB
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Expenses</span>
-                    <span className="text-slate-400 font-mono tabular-nums">0.00 ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2.5 border-t border-purple-500/20 bg-purple-500/[0.04] -mx-4 -mb-4 p-4 rounded-b-2xl">
-                    <div>
-                      <p className="text-[11px] font-bold text-purple-300 uppercase tracking-wider">Net to Split</p>
-                      <p className="text-[10px] text-purple-400/70">After {applyTax ? `${parsedTaxPct}%` : '0%'} tax</p>
-                    </div>
-                    <p className="text-lg font-black text-purple-400 font-mono tabular-nums">{fmt(liveClubNet)} ETB</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Coach Hilawe ({Math.round(clubCoachRate * 100)}%)</span>
-                    <span className="text-white font-mono font-bold tabular-nums">{fmt(liveClubCoach)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Dagmawi ({Math.round((1 - clubCoachRate) * 100)}%)</span>
-                    <span className="text-cyan-400 font-mono font-bold tabular-nums">{fmt(liveClubDag)} ETB</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-5 p-3.5 rounded-2xl bg-purple-950/20 border border-purple-500/20">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="text-purple-300 font-medium">50,000 ETB Milestone</span>
-                  <span className="text-white font-mono font-bold tabular-nums">{clubProgress}%</span>
-                </div>
-                <div className="w-full bg-white/[0.06] h-2 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-purple-500 to-indigo-400 transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(3, clubProgress))}%` }}
-                  ></div>
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-400 mt-2 font-mono tabular-nums">
-                  <span>{fmtShort(clubCumul)} ETB total</span>
-                  <span>Target: 50,000 ETB</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Stream C: Custom Meal Plans */}
-            <div className="premium-card p-6 sm:p-7 flex flex-col justify-between border-amber-500/20 bg-gradient-to-br from-amber-500/[0.03] via-slate-900/40 to-transparent">
-              <div>
-                <div className="flex items-center gap-3 mb-5">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
-                    <i className="fa-solid fa-bowl-food text-base"></i>
-                  </div>
-                  <div>
-                    <h4 className="text-base font-bold text-white tracking-tight">Custom Meal Plans</h4>
-                    <p className="text-[11px] text-slate-400">
-                      {mealCount} plans • {isMealMature ? '65% / 35%' : '60% / 40%'} split
-                    </p>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-black/30 border border-white/[0.06] p-4 mb-5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Gross Meal Plans</span>
-                    <span className="text-white font-bold font-mono tabular-nums">{fmt(mealGross)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-amber-300">{applyTax ? `${parsedTaxPct}% Tax Hold` : 'Tax Hold'}</span>
-                    <span className="text-amber-300 font-bold font-mono tabular-nums">
-                      {mealTax > 0 ? `-${fmt(mealTax)}` : '0.00'} ETB
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Expenses</span>
-                    <span className="text-slate-400 font-mono tabular-nums">0.00 ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2.5 border-t border-amber-500/20 bg-amber-500/[0.04] -mx-4 -mb-4 p-4 rounded-b-2xl">
-                    <div>
-                      <p className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">Net to Split</p>
-                      <p className="text-[10px] text-amber-400/70">After {applyTax ? `${parsedTaxPct}%` : '0%'} tax</p>
-                    </div>
-                    <p className="text-lg font-black text-amber-400 font-mono tabular-nums">{fmt(liveMealNet)} ETB</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Coach Hilawe ({Math.round(mealCoachRate * 100)}%)</span>
-                    <span className="text-white font-mono font-bold tabular-nums">{fmt(liveMealCoach)} ETB</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
-                    <span className="text-slate-300 font-medium">Dagmawi ({Math.round((1 - mealCoachRate) * 100)}%)</span>
-                    <span className="text-cyan-400 font-mono font-bold tabular-nums">{fmt(liveMealDag)} ETB</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-5 p-3.5 rounded-2xl bg-amber-950/20 border border-amber-500/20">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="text-amber-300 font-medium">100,000 ETB Milestone</span>
-                  <span className="text-white font-mono font-bold tabular-nums">{mealProgress}%</span>
-                </div>
-                <div className="w-full bg-white/[0.06] h-2 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(3, mealProgress))}%` }}
-                  ></div>
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-400 mt-2 font-mono tabular-nums">
-                  <span>{fmtShort(mealCumul)} ETB total</span>
-                  <span>Target: 100,000 ETB</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Record Payout / Expense Console & Trend Chart */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-            <div className="lg:col-span-5 premium-card p-6 sm:p-7 space-y-5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('tax')}
+              className="premium-card p-5 border-amber-500/20 text-left hover:border-amber-500/40 transition-all cursor-pointer group"
+            >
               <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold text-white tracking-tight">Save Entry</h3>
-                  <p className="text-xs text-slate-400">{sinceLabel}</p>
+                <p className="text-xs text-amber-300 font-medium">
+                  {applyTax ? `${parsedTaxPct}% Tax Hold` : 'Tax Hold Off'}
+                </p>
+                <span className="text-[10px] text-slate-400 group-hover:text-amber-300">Open Tax →</span>
+              </div>
+              <h3 className="text-2xl font-black text-amber-300 mt-1.5 font-mono tabular-nums">
+                -{fmt(totalTaxHold)} <span className="text-xs font-sans font-normal text-slate-400">ETB</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-2">Sits in bank account</p>
+            </button>
+
+            <div className="premium-card p-5 border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.04] to-transparent">
+              <p className="text-xs text-emerald-300 font-medium">Final Take-Home</p>
+              <h3 className="text-2xl font-black text-white mt-1.5 font-mono tabular-nums">
+                {fmt(totalNetDistributable)} <span className="text-xs font-sans font-normal text-slate-400">ETB</span>
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-2 font-mono tabular-nums">
+                Coach {fmtShort(totalCoachShare)} • Dag {fmtShort(totalDagShare)}
+              </p>
+            </div>
+          </div>
+
+          {/* 3 Clean Stream Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Digital Products */}
+            <div className="premium-card p-6 border-emerald-500/20 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                      <i className="fa-solid fa-dumbbell text-sm"></i>
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-white">Digital Products</h4>
+                      <p className="text-[11px] text-slate-400">{prodCount} orders • 70/30</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold text-white font-mono tabular-nums">{fmtShort(prodGross)} Br</span>
                 </div>
+
+                <div className="space-y-2 text-xs font-mono tabular-nums bg-black/25 rounded-2xl p-3.5 border border-white/[0.05]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">After {applyTax ? `${parsedTaxPct}%` : '0%'} tax &amp; burn</span>
+                    <span className="text-emerald-400 font-bold">{fmt(liveProdNet)} Br</span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-white/[0.05]">
+                    <span className="text-slate-300 font-sans">Coach (70%)</span>
+                    <span className="text-white font-bold">{fmt(liveProdCoach)} Br</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300 font-sans">Dagmawi (30%)</span>
+                    <span className="text-cyan-400 font-bold">{fmt(liveProdDag)} Br</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Transformation Club */}
+            <div className="premium-card p-6 border-purple-500/20 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center">
+                      <i className="fa-solid fa-users text-sm"></i>
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-white">Transformation Club</h4>
+                      <p className="text-[11px] text-slate-400">{clubCount} orders • {isClubMature ? '65/35' : '60/40'}</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold text-white font-mono tabular-nums">{fmtShort(clubGross)} Br</span>
+                </div>
+
+                <div className="space-y-2 text-xs font-mono tabular-nums bg-black/25 rounded-2xl p-3.5 border border-white/[0.05]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">After {applyTax ? `${parsedTaxPct}%` : '0%'} tax</span>
+                    <span className="text-purple-400 font-bold">{fmt(liveClubNet)} Br</span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-white/[0.05]">
+                    <span className="text-slate-300 font-sans">Coach ({Math.round(clubCoachRate * 100)}%)</span>
+                    <span className="text-white font-bold">{fmt(liveClubCoach)} Br</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300 font-sans">Dagmawi ({Math.round((1 - clubCoachRate) * 100)}%)</span>
+                    <span className="text-cyan-400 font-bold">{fmt(liveClubDag)} Br</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1 font-mono">
+                  <span>{fmtShort(clubCumul)} / 50k milestone</span>
+                  <span>{clubProgress}%</span>
+                </div>
+                <div className="w-full bg-white/[0.06] h-1.5 rounded-full overflow-hidden">
+                  <div className="h-full bg-purple-400 rounded-full" style={{ width: `${Math.min(100, Math.max(3, clubProgress))}%` }}></div>
+                </div>
+              </div>
+            </div>
+
+            {/* Custom Meal Plans */}
+            <div className="premium-card p-6 border-amber-500/20 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                      <i className="fa-solid fa-bowl-food text-sm"></i>
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-white">Custom Meal Plans</h4>
+                      <p className="text-[11px] text-slate-400">{mealCount} orders • {isMealMature ? '65/35' : '60/40'}</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold text-white font-mono tabular-nums">{fmtShort(mealGross)} Br</span>
+                </div>
+
+                <div className="space-y-2 text-xs font-mono tabular-nums bg-black/25 rounded-2xl p-3.5 border border-white/[0.05]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">After {applyTax ? `${parsedTaxPct}%` : '0%'} tax</span>
+                    <span className="text-amber-400 font-bold">{fmt(liveMealNet)} Br</span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-white/[0.05]">
+                    <span className="text-slate-300 font-sans">Coach ({Math.round(mealCoachRate * 100)}%)</span>
+                    <span className="text-white font-bold">{fmt(liveMealCoach)} Br</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300 font-sans">Dagmawi ({Math.round((1 - mealCoachRate) * 100)}%)</span>
+                    <span className="text-cyan-400 font-bold">{fmt(liveMealDag)} Br</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1 font-mono">
+                  <span>{fmtShort(mealCumul)} / 100k milestone</span>
+                  <span>{mealProgress}%</span>
+                </div>
+                <div className="w-full bg-white/[0.06] h-1.5 rounded-full overflow-hidden">
+                  <div className="h-full bg-amber-400 rounded-full" style={{ width: `${Math.min(100, Math.max(3, mealProgress))}%` }}></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Save Entry + Payout Trend */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-5 premium-card p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">Save Entry</h3>
                 <div className="flex bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]">
                   <button
                     onClick={() => setMode('payout')}
                     className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      mode === 'payout'
-                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                        : 'text-slate-400 hover:text-white'
+                      mode === 'payout' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'text-slate-400 hover:text-white'
                     }`}
                   >
                     Payout
@@ -795,9 +676,7 @@ export default function LedgerView() {
                   <button
                     onClick={() => setMode('expense')}
                     className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      mode === 'expense'
-                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                        : 'text-slate-400 hover:text-white'
+                      mode === 'expense' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'text-slate-400 hover:text-white'
                     }`}
                   >
                     Expense
@@ -806,141 +685,109 @@ export default function LedgerView() {
               </div>
 
               {mode === 'payout' ? (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="bg-white/[0.02] border border-white/[0.08] rounded-xl px-2.5 py-2 text-center">
-                      <p className="text-[10px] text-slate-400">Products</p>
-                      <p className="text-xs text-emerald-400 font-mono font-bold">{fmtShort(prodGross)}</p>
-                    </div>
-                    <div className="bg-white/[0.02] border border-white/[0.08] rounded-xl px-2.5 py-2 text-center">
-                      <p className="text-[10px] text-slate-400">Club</p>
-                      <p className="text-xs text-purple-400 font-mono font-bold">{fmtShort(clubGross)}</p>
-                    </div>
-                    <div className="bg-white/[0.02] border border-white/[0.08] rounded-xl px-2.5 py-2 text-center">
-                      <p className="text-[10px] text-slate-400">Meals</p>
-                      <p className="text-xs text-amber-400 font-mono font-bold">{fmtShort(mealGross)}</p>
-                    </div>
-                  </div>
-
+                <div className="space-y-3.5">
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-medium text-slate-400">Expenses to Subtract (ETB)</label>
-                      <span className="text-[10px] text-slate-400">{openExpenses.length} open items</span>
-                    </div>
+                    <label className="block text-xs text-slate-400 mb-1">Expenses (ETB)</label>
                     <input
                       type="number"
                       value={deductionsInput}
                       onChange={(e) => setDeductionsInput(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-rose-400 font-mono focus:border-rose-500/50 outline-none transition-all"
+                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-rose-400 font-mono outline-none focus:border-rose-500/50"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1.5">Note</label>
-                    <textarea
+                    <label className="block text-xs text-slate-400 mb-1">Note</label>
+                    <input
+                      type="text"
                       value={memoNote}
                       onChange={(e) => setMemoNote(e.target.value)}
-                      placeholder="e.g. November 2026 Payout (15% income tax held in account)"
-                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-white focus:border-cyan-500/50 outline-none h-16 resize-none transition-all"
-                    ></textarea>
+                      placeholder="e.g. November 2026 Payout"
+                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-cyan-500/50"
+                    />
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-cyan-950/20 border border-cyan-500/20 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-amber-300">Tax Reserve ({applyTax ? `${parsedTaxPct}%` : '0%'}):</span>
-                      <span className="text-amber-300 font-mono font-bold">{fmt(totalTaxHold)} ETB</span>
+                  <div className="p-3.5 rounded-xl bg-black/30 border border-white/[0.06] space-y-1.5 text-xs font-mono tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Coach Take-Home</span>
+                      <span className="text-white font-bold">{fmt(totalCoachShare)} ETB</span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-300">Coach Take-Home:</span>
-                      <span className="text-white font-mono font-bold">{fmt(totalCoachShare)} ETB</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-300">Dagmawi Take-Home:</span>
-                      <span className="text-cyan-400 font-mono font-bold">{fmt(totalDagShare)} ETB</span>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Dagmawi Take-Home</span>
+                      <span className="text-cyan-400 font-bold">{fmt(totalDagShare)} ETB</span>
                     </div>
                   </div>
 
                   <button
                     onClick={handleExecuteSettlement}
                     disabled={submitting || totalPendingGross <= 0}
-                    className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-cyan-500/15 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                    className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-xl transition-all cursor-pointer active:scale-95 disabled:opacity-50"
                   >
-                    {submitting ? 'Saving payout...' : 'Record Payout'}
+                    {submitting ? 'Saving...' : 'Record Payout'}
                   </button>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => setExpenseCategory('infra')}
-                      className={`p-2.5 rounded-xl text-xs font-medium border text-left transition-all cursor-pointer ${
+                      className={`p-2.5 rounded-xl text-xs font-semibold border cursor-pointer ${
                         expenseCategory === 'infra'
                           ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                          : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white'
+                          : 'bg-white/[0.02] border-white/[0.06] text-slate-400'
                       }`}
                     >
-                      <p className="font-bold">Servers &amp; Database</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Render, Neon, hosting</p>
+                      Servers &amp; DB
                     </button>
                     <button
                       onClick={() => setExpenseCategory('video_production')}
-                      className={`p-2.5 rounded-xl text-xs font-medium border text-left transition-all cursor-pointer ${
+                      className={`p-2.5 rounded-xl text-xs font-semibold border cursor-pointer ${
                         expenseCategory === 'video_production'
                           ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                          : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white'
+                          : 'bg-white/[0.02] border-white/[0.06] text-slate-400'
                       }`}
                     >
-                      <p className="font-bold">Video Production</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">50% split with Coach</p>
+                      Videos (50/50)
                     </button>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1.5">Amount (ETB)</label>
+                    <label className="block text-xs text-slate-400 mb-1">Amount (ETB)</label>
                     <input
                       type="number"
                       value={expenseAmount}
                       onChange={(e) => setExpenseAmount(e.target.value)}
-                      placeholder={expenseCategory === 'video_production' ? '32500.00' : '5561.31'}
-                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-rose-400 font-mono focus:border-rose-500/50 outline-none transition-all"
+                      placeholder="5561.31"
+                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-rose-400 font-mono outline-none focus:border-rose-500/50"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1.5">Details</label>
-                    <textarea
+                    <label className="block text-xs text-slate-400 mb-1">Details</label>
+                    <input
+                      type="text"
                       value={memoNote}
                       onChange={(e) => setMemoNote(e.target.value)}
-                      placeholder="e.g. Server & Database, $28.23 at 197 Br rate"
-                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-white focus:border-rose-500/50 outline-none h-16 resize-none transition-all"
-                    ></textarea>
+                      placeholder="e.g. Server & DB, $28.23 at 197 Br"
+                      className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-rose-500/50"
+                    />
                   </div>
 
                   <button
                     onClick={handleExecuteSettlement}
                     disabled={submitting}
-                    className="w-full py-3 bg-rose-500 hover:bg-rose-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-rose-500/15 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                    className="w-full py-3 bg-rose-500 hover:bg-rose-400 text-slate-950 font-bold text-xs rounded-xl transition-all cursor-pointer active:scale-95 disabled:opacity-50"
                   >
-                    {submitting ? 'Saving expense...' : 'Add Expense'}
+                    {submitting ? 'Saving...' : 'Add Expense'}
                   </button>
                 </div>
               )}
             </div>
 
-            <div className="lg:col-span-7 premium-card p-6 sm:p-7 flex flex-col justify-between">
+            <div className="lg:col-span-7 premium-card p-6 flex flex-col justify-between">
               <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h4 className="text-base font-bold text-white tracking-tight">Payout History Trend</h4>
-                    <p className="text-xs text-slate-400">Net partner payouts over time</p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                    All-Time
-                  </span>
-                </div>
-
-                <div className="h-48 sm:h-52 w-full relative">
+                <h4 className="text-base font-bold text-white mb-4">Payout Trend</h4>
+                <div className="h-48 w-full relative">
                   <canvas ref={chartCanvasRef} id="profitTrendChart"></canvas>
                 </div>
               </div>
@@ -955,7 +802,7 @@ export default function LedgerView() {
                   <p className="text-sm font-bold text-rose-400 mt-0.5">-{fmtShort(pendingData.lifetime_burn)} Br</p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-slate-400 font-sans">Tax Sitting in Account</p>
+                  <p className="text-[10px] text-slate-400 font-sans">Tax in Account</p>
                   <p className="text-sm font-bold text-amber-400 mt-0.5">{fmtShort(sittingInAccount)} Br</p>
                 </div>
               </div>
@@ -964,11 +811,8 @@ export default function LedgerView() {
 
           {/* Payout & Expense History Table */}
           <div className="premium-card overflow-hidden">
-            <div className="p-5 sm:p-6 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-white tracking-tight">Payout &amp; Expense History</h3>
-                <p className="text-xs text-slate-400">Past payouts, expenses, and tax payments</p>
-              </div>
+            <div className="p-5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-white">History</h3>
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="flex bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]">
                   {[
@@ -981,28 +825,21 @@ export default function LedgerView() {
                       key={tab.id}
                       onClick={() => setHistoryFilter(tab.id)}
                       className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        historyFilter === tab.id
-                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                          : 'text-slate-400 hover:text-white'
+                        historyFilter === tab.id ? 'bg-cyan-500/20 text-cyan-400' : 'text-slate-400 hover:text-white'
                       }`}
                     >
                       {tab.label}
                     </button>
                   ))}
                 </div>
-                <span className="text-xs font-mono text-slate-400 bg-white/[0.04] px-2.5 py-1 rounded-lg border border-white/[0.06]">
-                  {filteredHistory.length} Records
-                </span>
+                <span className="text-xs font-mono text-slate-400 px-2">{filteredHistory.length}</span>
               </div>
             </div>
 
             {historyError && (
-              <div className="px-5 py-3 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between gap-3 text-xs">
+              <div className="px-5 py-3 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between text-xs">
                 <span className="text-rose-300">Could not refresh history ({historyError}).</span>
-                <button
-                  onClick={fetchLedger}
-                  className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-semibold border border-rose-500/30 cursor-pointer"
-                >
+                <button onClick={fetchLedger} className="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-200 font-semibold cursor-pointer">
                   Retry
                 </button>
               </div>
@@ -1012,24 +849,24 @@ export default function LedgerView() {
               <table className="w-full text-left">
                 <thead className="border-b border-white/[0.06] bg-white/[0.01] text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-4">Date &amp; Note</th>
-                    <th className="py-3.5 px-4">ID</th>
-                    <th className="py-3.5 px-4">Type</th>
-                    <th className="py-3.5 px-4">Products</th>
-                    <th className="py-3.5 px-4">Club</th>
-                    <th className="py-3.5 px-4">Meals</th>
-                    <th className="py-3.5 px-4">Tax Held</th>
-                    <th className="py-3.5 px-4">Expenses</th>
-                    <th className="py-3.5 px-4">Coach</th>
-                    <th className="py-3.5 px-4">Dagmawi</th>
-                    <th className="py-3.5 px-4 text-right">PDF</th>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">ID</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Products</th>
+                    <th className="py-3 px-4">Club</th>
+                    <th className="py-3 px-4">Meals</th>
+                    <th className="py-3 px-4">Tax</th>
+                    <th className="py-3 px-4">Expenses</th>
+                    <th className="py-3 px-4">Coach</th>
+                    <th className="py-3 px-4">Dagmawi</th>
+                    <th className="py-3 px-4 text-right">PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.04] text-xs font-mono">
                   {filteredHistory.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-10 px-5 text-center text-slate-400 font-sans">
-                        {loading ? 'Loading records...' : 'No matching records.'}
+                      <td colSpan={11} className="py-10 text-center text-slate-400 font-sans">
+                        {loading ? 'Loading...' : 'No records found.'}
                       </td>
                     </tr>
                   ) : (
@@ -1047,19 +884,16 @@ export default function LedgerView() {
                       const dag = parseFloat(log.dagmawi_share || 0);
 
                       return (
-                        <tr
-                          key={log.id}
-                          className={`hover:bg-white/[0.02] transition-colors ${isLatestPayout ? 'bg-cyan-500/[0.03]' : ''}`}
-                        >
+                        <tr key={log.id} className={`hover:bg-white/[0.02] ${isLatestPayout ? 'bg-cyan-500/[0.03]' : ''}`}>
                           <td className="py-3.5 px-4 text-slate-300 whitespace-nowrap">
                             <div>{new Date(log.payout_date).toLocaleDateString()}</div>
                             {log.expense_note && (
-                              <div className="text-[10px] text-slate-500 font-sans max-w-[200px] truncate mt-0.5" title={log.expense_note}>
+                              <div className="text-[10px] text-slate-500 font-sans max-w-[180px] truncate" title={log.expense_note}>
                                 {log.expense_note}
                               </div>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-cyan-400 font-bold whitespace-nowrap">#{log.id}</td>
+                          <td className="py-3.5 px-4 text-cyan-400 font-bold">#{log.id}</td>
                           <td className="py-3.5 px-4 font-sans whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <span
@@ -1074,19 +908,13 @@ export default function LedgerView() {
                                 {isTaxPay ? 'Tax Paid' : isExpense ? 'Expense' : 'Payout'}
                               </span>
                               {isLatestPayout && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300">
                                   Latest
                                 </span>
                               )}
                               {isExpense && (
-                                <span
-                                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
-                                    log.settled_by_payout_id
-                                      ? 'bg-white/[0.05] text-slate-300 border border-white/[0.08]'
-                                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
-                                  }`}
-                                >
-                                  {log.settled_by_payout_id ? `Settled #${log.settled_by_payout_id}` : 'Pending'}
+                                <span className="text-[10px] text-slate-500">
+                                  {log.settled_by_payout_id ? `#${log.settled_by_payout_id}` : 'Open'}
                                 </span>
                               )}
                             </div>
@@ -1094,14 +922,14 @@ export default function LedgerView() {
                           <td className="py-3.5 px-4 text-white font-bold whitespace-nowrap">
                             {isExpense || isTaxPay ? '—' : `${fmtShort(prodVal)} Br`}
                           </td>
-                          <td className="py-3.5 px-4 text-purple-400 font-bold whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-purple-400 whitespace-nowrap">
                             {isExpense || isTaxPay ? '—' : clubVal > 0 ? `${fmtShort(clubVal)} Br` : '—'}
                           </td>
-                          <td className="py-3.5 px-4 text-amber-400 font-bold whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-amber-400 whitespace-nowrap">
                             {isExpense || isTaxPay ? '—' : mealVal > 0 ? `${fmtShort(mealVal)} Br` : '—'}
                           </td>
                           <td className="py-3.5 px-4 text-amber-300 whitespace-nowrap">
-                            {isTaxPay ? `Paid ${fmtShort(taxPaidVal)} Br` : taxVal > 0 ? `${fmtShort(taxVal)} Br` : '0 Br'}
+                            {isTaxPay ? `-${fmtShort(taxPaidVal)} Br` : taxVal > 0 ? `${fmtShort(taxVal)} Br` : '0 Br'}
                           </td>
                           <td className="py-3.5 px-4 text-rose-400 whitespace-nowrap">
                             {burnVal > 0 ? `-${fmtShort(burnVal)} Br` : '0 Br'}
@@ -1112,13 +940,12 @@ export default function LedgerView() {
                           <td className="py-3.5 px-4 text-slate-300 font-bold whitespace-nowrap">
                             {isExpense || isTaxPay ? '—' : `${fmtShort(dag)} Br`}
                           </td>
-                          <td className="py-3.5 px-4 text-right font-sans whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-right font-sans">
                             <button
                               onClick={() => generatePayoutPDF(log)}
-                              className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white transition-all text-xs cursor-pointer inline-flex items-center gap-1.5"
+                              className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white text-xs cursor-pointer"
                             >
-                              <i className="fa-solid fa-file-pdf text-rose-400"></i>
-                              <span>PDF</span>
+                              PDF
                             </button>
                           </td>
                         </tr>
@@ -1133,167 +960,240 @@ export default function LedgerView() {
       )}
 
       {/* ===================================================================== */}
-      {/* SUB-TAB 2: TAX RESERVE (AUTO-CALCULATOR & VAULT)                      */}
+      {/* SUB-TAB 2: TAX (VISUAL BREAKDOWN, CALCULATOR, EXPLAINER & VAULT)       */}
       {/* ===================================================================== */}
       {activeTab === 'tax' && (
         <div className="space-y-6">
-          {/* Top 3 Vault KPI Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-            <div className="premium-card p-6 border-amber-500/25 bg-gradient-to-br from-amber-500/[0.06] via-slate-900/50 to-transparent">
-              <div className="flex items-center justify-between text-xs text-amber-300 font-semibold">
-                <span>Cash Sitting in Account</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                  Tax Vault
-                </span>
+          {/* 1. Visual Money Flow Illustration + Doughnut Breakdown */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 premium-card p-6 flex flex-col justify-between gap-5">
+              <div>
+                <h3 className="text-base font-bold text-white">How Your Money Splits This Month</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  15% is held from each stream before splitting — it stays in your account until you pay the tax office.
+                </p>
               </div>
-              <h3 className="text-3xl font-black text-white tracking-tight mt-2 font-mono tabular-nums">
-                {fmt(sittingInAccount)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                Held from past payouts: {fmt(recordedTaxHeld)} • Paid: {fmt(recordedTaxPaid)}
-              </p>
+
+              {/* Step-by-Step Visual Flow */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07]">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">1. Sales In</p>
+                  <p className="text-lg font-black text-white font-mono mt-1 tabular-nums">{fmt(totalPendingGross)} Br</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">All 3 streams combined</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-amber-500/[0.08] border border-amber-500/25">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">2. Hold {parsedTaxPct}% Tax</p>
+                  <p className="text-lg font-black text-amber-300 font-mono mt-1 tabular-nums">-{fmt(totalTaxHold)} Br</p>
+                  <p className="text-[11px] text-amber-200/70 mt-0.5">Sits in bank (not VAT)</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/25">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">3. Minus Burn &amp; Split</p>
+                  <p className="text-lg font-black text-emerald-400 font-mono mt-1 tabular-nums">{fmt(totalNetDistributable)} Br</p>
+                  <p className="text-[11px] text-emerald-200/70 mt-0.5">Paid to Coach &amp; Dagmawi</p>
+                </div>
+              </div>
+
+              {/* Stacked Proportional Bar */}
+              <div>
+                <div className="h-4 w-full rounded-full overflow-hidden flex bg-white/[0.05]">
+                  <div style={{ width: `${pctCoach}%` }} className="bg-emerald-400 transition-all duration-500" title="Coach Take-Home"></div>
+                  <div style={{ width: `${pctDag}%` }} className="bg-cyan-400 transition-all duration-500" title="Dagmawi Take-Home"></div>
+                  <div style={{ width: `${pctBurn}%` }} className="bg-rose-400 transition-all duration-500" title="Expenses"></div>
+                  <div style={{ width: `${pctTax}%` }} className="bg-amber-400 transition-all duration-500" title="Tax Held"></div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-[11px]">
+                  <div className="flex items-center gap-1.5 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400"></span>
+                    <span>Coach {pctCoach.toFixed(0)}%</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-cyan-400"></span>
+                    <span>Dagmawi {pctDag.toFixed(0)}%</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-400"></span>
+                    <span>Burn {pctBurn.toFixed(0)}%</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-amber-300 font-semibold">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-400"></span>
+                    <span>Tax {pctTax.toFixed(0)}%</span>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div className="premium-card p-6 border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.05] to-transparent">
-              <div className="flex items-center justify-between text-xs text-cyan-300 font-semibold">
-                <span>This Period Tax Hold ({applyTax ? `${parsedTaxPct}%` : '0%'})</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
-                  Auto-Calculated
-                </span>
-              </div>
-              <h3 className="text-3xl font-black text-cyan-300 tracking-tight mt-2 font-mono tabular-nums">
-                +{fmt(totalTaxHold)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                Coach: {fmt(totalCoachTax)} • Dagmawi: {fmt(totalDagTax)}
-              </p>
-            </div>
+            {/* Doughnut Visual + Plain-English Rules */}
+            <div className="lg:col-span-5 premium-card p-6 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="w-32 h-32 relative shrink-0">
+                  <canvas ref={taxChartCanvasRef} id="taxDoughnutChart"></canvas>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-[10px] text-slate-400">Tax Hold</span>
+                    <span className="text-sm font-black text-amber-300 font-mono">{parsedTaxPct}%</span>
+                  </div>
+                </div>
 
-            <div className="premium-card p-6 border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.04] to-transparent">
-              <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold">
-                <span>Vault After This Payout</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                  Total Reserved
-                </span>
+                <div className="space-y-2 text-xs text-slate-300">
+                  <p className="font-bold text-white">Why 15% (Not VAT)?</p>
+                  <p className="text-[11px] text-slate-400">
+                    <strong className="text-emerald-400">0% VAT:</strong> VAT only starts past 2,000,000 ETB/year.
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    <strong className="text-amber-300">15% Creator Tax:</strong> Regulation 597/2026 applies 15% on online sales above 50,000 ETB/year.
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    <strong className="text-cyan-300">Safe Cushion:</strong> Cash sits in our bank until filing.
+                  </p>
+                </div>
               </div>
-              <h3 className="text-3xl font-black text-white tracking-tight mt-2 font-mono tabular-nums">
-                {fmt(projectedVaultBalance)} <span className="text-sm font-sans font-normal text-slate-400">ETB</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-2.5 font-mono tabular-nums">
-                Coach Total: {fmt(recordedCoachTax + totalCoachTax)} • Dagmawi: {fmt(recordedDagTax + totalDagTax)}
-              </p>
+
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.06] text-center font-mono">
+                <div>
+                  <p className="text-[10px] text-slate-400 font-sans">In Bank Now</p>
+                  <p className="text-sm font-bold text-white">{fmtShort(sittingInAccount)} Br</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400 font-sans">This Month</p>
+                  <p className="text-sm font-bold text-amber-300">+{fmtShort(totalTaxHold)} Br</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400 font-sans">Paid Out</p>
+                  <p className="text-sm font-bold text-emerald-400">{fmtShort(recordedTaxPaid)} Br</p>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Live Stream-by-Stream Tax & Payout Auto-Calculator */}
+          {/* 2. Interactive Tax Calculator Table (All Controls Live Here) */}
           <div className="premium-card overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-white tracking-tight">
-                  Live {parsedTaxPct}% Per-Stream Tax Calculator
-                </h3>
+                <h3 className="text-base font-bold text-white">Tax Calculator (Per Stream)</h3>
                 <p className="text-xs text-slate-400">
-                  Tax comes off each stream before splitting • Matches your downloaded PDF to the cent
+                  Coach holds {fmt(totalCoachTax)} Br • Dagmawi holds {fmt(totalDagTax)} Br
                 </p>
               </div>
-              <button
-                onClick={handleDownloadPendingStatement}
-                className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer active:scale-95"
-              >
-                <i className="fa-solid fa-file-pdf"></i>
-                <span>Generate Latest PDF</span>
-              </button>
+
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setApplyTax((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    applyTax
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
+                  }`}
+                >
+                  {applyTax ? 'Tax On' : 'Tax Off'}
+                </button>
+
+                <div className="flex items-center gap-1.5 bg-black/40 border border-white/[0.1] rounded-xl px-2.5 py-1 text-xs">
+                  <input
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="0.5"
+                    value={taxRatePct}
+                    disabled={!applyTax}
+                    onChange={(e) => setTaxRatePct(e.target.value)}
+                    className="w-12 bg-transparent font-mono text-amber-300 text-center outline-none disabled:opacity-40"
+                  />
+                  <span className="text-slate-400">%</span>
+                </div>
+
+                {carryoverAmt > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExcludeCarryover((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      excludeCarryover
+                        ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+                        : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
+                    }`}
+                  >
+                    {excludeCarryover ? '4k Hold: Excluded' : '4k Hold: Included'}
+                  </button>
+                )}
+
+                <button
+                  onClick={handleDownloadPendingStatement}
+                  className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  Download PDF
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="border-b border-white/[0.06] bg-white/[0.01] text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-5">Revenue Stream</th>
-                    <th className="py-3.5 px-5 text-right">Orders</th>
+                    <th className="py-3.5 px-5">Stream</th>
                     <th className="py-3.5 px-5 text-right">Gross (ETB)</th>
-                    <th className="py-3.5 px-5 text-right">{parsedTaxPct}% Tax Hold</th>
+                    <th className="py-3.5 px-5 text-right">{parsedTaxPct}% Tax Held</th>
                     <th className="py-3.5 px-5 text-right">After Tax</th>
-                    <th className="py-3.5 px-5 text-right">Expenses</th>
-                    <th className="py-3.5 px-5 text-right">Net to Split</th>
-                    <th className="py-3.5 px-5 text-right">Coach Take-Home</th>
-                    <th className="py-3.5 px-5 text-right">Dagmawi Take-Home</th>
+                    <th className="py-3.5 px-5 text-right">Coach Tax Share</th>
+                    <th className="py-3.5 px-5 text-right">Dagmawi Tax Share</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.04] text-xs font-mono tabular-nums">
                   <tr className="hover:bg-white/[0.02]">
-                    <td className="py-4 px-5 font-sans font-semibold text-white">Digital Products (70/30)</td>
-                    <td className="py-4 px-5 text-right text-slate-300">{prodCount}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(prodGross)}</td>
-                    <td className="py-4 px-5 text-right text-amber-300 font-bold">-{fmt(prodTax)}</td>
-                    <td className="py-4 px-5 text-right text-slate-200">{fmt(prodAfterTax)}</td>
-                    <td className="py-4 px-5 text-right text-rose-400">-{fmt(enteredDeduction)}</td>
-                    <td className="py-4 px-5 text-right text-emerald-400 font-bold">{fmt(liveProdNet)}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(liveProdCoach)}</td>
-                    <td className="py-4 px-5 text-right text-cyan-400">{fmt(liveProdDag)}</td>
+                    <td className="py-3.5 px-5 font-sans font-semibold text-white">Digital Products (70/30)</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(prodGross)}</td>
+                    <td className="py-3.5 px-5 text-right text-amber-300 font-bold">-{fmt(prodTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-200">{fmt(prodAfterTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-300">{fmt(prodCoachTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-cyan-400">{fmt(prodDagTax)}</td>
                   </tr>
                   <tr className="hover:bg-white/[0.02]">
-                    <td className="py-4 px-5 font-sans font-semibold text-white">
-                      Transformation Club ({isClubMature ? '65/35' : '60/40'})
-                    </td>
-                    <td className="py-4 px-5 text-right text-slate-300">{clubCount}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(clubGross)}</td>
-                    <td className="py-4 px-5 text-right text-amber-300 font-bold">-{fmt(clubTax)}</td>
-                    <td className="py-4 px-5 text-right text-slate-200">{fmt(clubAfterTax)}</td>
-                    <td className="py-4 px-5 text-right text-slate-500">0.00</td>
-                    <td className="py-4 px-5 text-right text-purple-400 font-bold">{fmt(liveClubNet)}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(liveClubCoach)}</td>
-                    <td className="py-4 px-5 text-right text-cyan-400">{fmt(liveClubDag)}</td>
+                    <td className="py-3.5 px-5 font-sans font-semibold text-white">Transformation Club ({isClubMature ? '65/35' : '60/40'})</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(clubGross)}</td>
+                    <td className="py-3.5 px-5 text-right text-amber-300 font-bold">-{fmt(clubTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-200">{fmt(clubAfterTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-300">{fmt(clubCoachTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-cyan-400">{fmt(clubDagTax)}</td>
                   </tr>
                   <tr className="hover:bg-white/[0.02]">
-                    <td className="py-4 px-5 font-sans font-semibold text-white">
-                      Custom Meal Plans ({isMealMature ? '65/35' : '60/40'})
-                    </td>
-                    <td className="py-4 px-5 text-right text-slate-300">{mealCount}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(mealGross)}</td>
-                    <td className="py-4 px-5 text-right text-amber-300 font-bold">-{fmt(mealTax)}</td>
-                    <td className="py-4 px-5 text-right text-slate-200">{fmt(mealAfterTax)}</td>
-                    <td className="py-4 px-5 text-right text-slate-500">0.00</td>
-                    <td className="py-4 px-5 text-right text-amber-400 font-bold">{fmt(liveMealNet)}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(liveMealCoach)}</td>
-                    <td className="py-4 px-5 text-right text-cyan-400">{fmt(liveMealDag)}</td>
+                    <td className="py-3.5 px-5 font-sans font-semibold text-white">Custom Meal Plans ({isMealMature ? '65/35' : '60/40'})</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(mealGross)}</td>
+                    <td className="py-3.5 px-5 text-right text-amber-300 font-bold">-{fmt(mealTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-200">{fmt(mealAfterTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-slate-300">{fmt(mealCoachTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-cyan-400">{fmt(mealDagTax)}</td>
                   </tr>
                   <tr className="bg-white/[0.04] font-bold border-t border-white/[0.12]">
-                    <td className="py-4 px-5 font-sans text-white">Total</td>
-                    <td className="py-4 px-5 text-right text-white">{prodCount + clubCount + mealCount}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(totalPendingGross)}</td>
-                    <td className="py-4 px-5 text-right text-amber-300">-{fmt(totalTaxHold)}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(totalAfterTax)}</td>
-                    <td className="py-4 px-5 text-right text-rose-400">-{fmt(enteredDeduction)}</td>
-                    <td className="py-4 px-5 text-right text-emerald-400">{fmt(totalNetDistributable)}</td>
-                    <td className="py-4 px-5 text-right text-white">{fmt(totalCoachShare)} ETB</td>
-                    <td className="py-4 px-5 text-right text-cyan-300">{fmt(totalDagShare)} ETB</td>
+                    <td className="py-3.5 px-5 font-sans text-white">Total</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(totalPendingGross)}</td>
+                    <td className="py-3.5 px-5 text-right text-amber-300">-{fmt(totalTaxHold)}</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(totalAfterTax)}</td>
+                    <td className="py-3.5 px-5 text-right text-white">{fmt(totalCoachTax)} Br</td>
+                    <td className="py-3.5 px-5 text-right text-cyan-300">{fmt(totalDagTax)} Br</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </div>
 
-          {/* Record Actual Tax Payment + Tax Vault Timeline */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-            <div className="lg:col-span-5 premium-card p-6 sm:p-7 space-y-4">
+          {/* 3. Mark Tax Paid + Tax Vault Log */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-5 premium-card p-6 space-y-4">
               <div>
-                <h3 className="text-base font-bold text-white tracking-tight">Mark Tax Paid to Tax Office</h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Log cash only when you actually pay the tax office. Holding tax happens automatically on payouts.
-                </p>
+                <h3 className="text-base font-bold text-white">Mark Tax Paid</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Only log here when you actually pay the tax office.</p>
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-slate-400">Amount Paid (ETB)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-slate-400">Amount Paid (ETB)</label>
                   {sittingInAccount > 0 && (
                     <button
                       type="button"
                       onClick={() => setTaxPayAmount(String(sittingInAccount))}
                       className="text-[11px] text-amber-300 hover:underline cursor-pointer"
                     >
-                      Use sitting balance ({fmtShort(sittingInAccount)} ETB)
+                      Fill ({fmtShort(sittingInAccount)} Br)
                     </button>
                   )}
                 </div>
@@ -1302,56 +1202,52 @@ export default function LedgerView() {
                   value={taxPayAmount}
                   onChange={(e) => setTaxPayAmount(e.target.value)}
                   placeholder="13657.80"
-                  className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-amber-300 font-mono focus:border-amber-500/50 outline-none transition-all"
+                  className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-amber-300 font-mono outline-none focus:border-amber-500/50"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">Receipt / Quarter Note</label>
-                <textarea
+                <label className="block text-xs text-slate-400 mb-1">Receipt Note</label>
+                <input
+                  type="text"
                   value={taxPayNote}
                   onChange={(e) => setTaxPayNote(e.target.value)}
-                  placeholder="e.g. Q4 Digital Income Tax paid (Receipt #...)"
-                  className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-white focus:border-amber-500/50 outline-none h-20 resize-none transition-all"
-                ></textarea>
+                  placeholder="e.g. Q4 Income Tax paid (Receipt #...)"
+                  className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-amber-500/50"
+                />
               </div>
 
               <button
                 onClick={handleRecordTaxPayment}
                 disabled={submitting}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/15 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-all cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 {submitting ? 'Saving...' : 'Save Tax Payment'}
               </button>
             </div>
 
             <div className="lg:col-span-7 premium-card overflow-hidden">
-              <div className="p-5 sm:p-6 border-b border-white/[0.06] flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold text-white tracking-tight">Tax Reserve Activity</h3>
-                  <p className="text-xs text-slate-400">Money held on payouts vs. money paid out</p>
-                </div>
-                <span className="text-xs font-mono text-slate-400 bg-white/[0.04] px-2.5 py-1 rounded-lg border border-white/[0.06]">
-                  {taxActivityRows.length} Entries
-                </span>
+              <div className="p-5 border-b border-white/[0.06] flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">Tax Vault Log</h3>
+                <span className="text-xs font-mono text-slate-400">{taxActivityRows.length} entries</span>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left">
                   <thead className="border-b border-white/[0.06] bg-white/[0.01] text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                     <tr>
-                      <th className="py-3.5 px-5">Date</th>
-                      <th className="py-3.5 px-5">Type</th>
-                      <th className="py-3.5 px-5">Details</th>
-                      <th className="py-3.5 px-5 text-right">Amount</th>
-                      <th className="py-3.5 px-5 text-right">PDF</th>
+                      <th className="py-3 px-5">Date</th>
+                      <th className="py-3 px-5">Type</th>
+                      <th className="py-3 px-5">Details</th>
+                      <th className="py-3 px-5 text-right">Amount</th>
+                      <th className="py-3 px-5 text-right">PDF</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04] text-xs font-mono">
                     {taxActivityRows.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-10 px-5 text-center text-slate-400 font-sans">
-                          No tax holds saved yet — recording November’s payout will lock in +{fmt(totalTaxHold)} ETB here.
+                          No tax holds saved yet — recording November’s payout adds +{fmt(totalTaxHold)} ETB here.
                         </td>
                       </tr>
                     ) : (
@@ -1363,7 +1259,7 @@ export default function LedgerView() {
                             <td className="py-3.5 px-5 text-slate-300 whitespace-nowrap">
                               {new Date(row.payout_date).toLocaleDateString()}
                             </td>
-                            <td className="py-3.5 px-5 font-sans whitespace-nowrap">
+                            <td className="py-3.5 px-5 font-sans">
                               <span
                                 className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
                                   isPaidOut
@@ -1371,17 +1267,13 @@ export default function LedgerView() {
                                     : 'bg-amber-500/15 text-amber-300 border-amber-500/25'
                                 }`}
                               >
-                                {isPaidOut ? 'Paid to Gov' : 'Held in Account'}
+                                {isPaidOut ? 'Paid' : 'Held'}
                               </span>
                             </td>
-                            <td className="py-3.5 px-5 font-sans text-slate-400 max-w-[240px] truncate" title={row.expense_note || ''}>
-                              {row.expense_note || (isPaidOut ? 'Tax office payment' : `Payout #${row.id}`)}
+                            <td className="py-3.5 px-5 font-sans text-slate-400 max-w-[220px] truncate" title={row.expense_note || ''}>
+                              {row.expense_note || (isPaidOut ? 'Tax payment' : `Payout #${row.id}`)}
                             </td>
-                            <td
-                              className={`py-3.5 px-5 text-right font-bold whitespace-nowrap ${
-                                isPaidOut ? 'text-emerald-400' : 'text-amber-300'
-                              }`}
-                            >
+                            <td className={`py-3.5 px-5 text-right font-bold whitespace-nowrap ${isPaidOut ? 'text-emerald-400' : 'text-amber-300'}`}>
                               {isPaidOut ? `-${fmt(amt)} Br` : `+${fmt(amt)} Br`}
                             </td>
                             <td className="py-3.5 px-5 text-right font-sans">

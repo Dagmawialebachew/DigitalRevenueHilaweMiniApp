@@ -6,7 +6,7 @@ export default function Header({ currentView, onOpenDeployModal }) {
     payments: { title: 'Payment Clearance', desc: 'Audit, verify, and reconcile transaction receipts' },
     products: { title: 'Product Suite', desc: 'Manage digital workout systems and active catalogs' },
     testimonials: { title: 'Member Stories', desc: 'Verified customer feedback and sentiment scores' },
-    ledger: { title: 'Partner Settlement', desc: 'Net revenue distribution and financial statement archive' },
+    ledger: { title: 'Money & Payouts', desc: 'Live sales, expenses, 15% tax reserve, and partner payouts' },
   };
 
   const current = titles[currentView] || { title: 'Control Center', desc: 'System management' };

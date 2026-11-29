@@ -2,156 +2,352 @@ import { jsPDF } from 'jspdf';
 import 'jspdf-autotable';
 
 /**
- * PDF ENGINE - Generates Official Statements for Ledger Payouts
- * Formatted strictly according to Section 8 of the Partnership Agreement
+ * Generates clean, minimalist 1-page PDF statements matching the live payout breakdown.
  */
 export async function generatePayoutPDF(log) {
-  const doc = new jsPDF();
-  const isExpense = log.entry_type === 'expense_only';
-  const payoutDate = log.payout_date ? new Date(log.payout_date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : 'N/A';
-  const refId = `HIL-SETTLE-${log.id || 'NEW'}-${Date.now().toString(36).toUpperCase()}`;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const entryType = log.entry_type || 'payout';
+  const isExpense = entryType === 'expense_only';
+  const isTaxPayment = entryType === 'tax_payment';
 
-  // Header Banner Background
-  doc.setFillColor(9, 10, 15); // Obsidian Dark
-  doc.rect(0, 0, 210, 48, 'F');
+  const fmtMoney = (val) =>
+    Number(val || 0).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
 
-  // Accent Line
-  doc.setFillColor(6, 182, 212); // Cyan 500
-  doc.rect(0, 48, 210, 2, 'F');
+  const payoutDate = log.payout_date
+    ? new Date(log.payout_date).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      });
 
-  // Title & Metadata
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(17);
-  doc.text('PARTNER REVENUE SETTLEMENT', 16, 20);
+  const periodLabel = log.period_label || payoutDate;
 
-  doc.setFontSize(10.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(148, 163, 184);
-  doc.text('OFFICIAL DISTRIBUTION STATEMENT & LEDGER SUMMARY', 16, 28);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(6, 182, 212);
-  doc.text(`STATEMENT ID: ${refId}`, 16, 38);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(148, 163, 184);
-  doc.text(`ACCOUNTING CYCLE: Tri-Stream Partner Settlement`, 16, 43);
-
-  // Partner Identification Card
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(15, 56, 180, 24, 2, 2, 'F');
+  // Minimalist crisp header (matches Chrome layout)
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('PARTNERSHIP DISTRIBUTION:', 20, 63);
+  doc.setFontSize(16);
+  const titleText = isTaxPayment
+    ? 'Income Tax Payment Receipt'
+    : isExpense
+    ? 'Expense Record'
+    : 'Payout & Tax Calculation';
+  doc.text(titleText, 15, 18);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('• Systems & Engineering Partner: Dagmawi Tewodros', 20, 70);
-  doc.text('• Fitness & Brand Partner: Coach Hilawe Semma', 20, 75);
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text('Coach Hilawe Semma & Dagmawi Tewodros', 15, 24);
 
-  // Settlement Distribution Table
-  const grossTotal = parseFloat(log.gross_revenue || 0);
+  doc.setFontSize(8.5);
+  doc.text(`Date: ${periodLabel}`, 195, 18, { align: 'right' });
+  doc.text('Currency: ETB', 195, 23, { align: 'right' });
+
+  doc.setDrawColor(17, 24, 39);
+  doc.setLineWidth(0.7);
+  doc.line(15, 28, 195, 28);
+
+  if (isTaxPayment) {
+    const taxPaid = parseFloat(log.tax_paid || log.amount || 0);
+    doc.autoTable({
+      startY: 36,
+      head: [['ITEM', 'DETAILS']],
+      body: [
+        ['Record Type', 'Tax Office Payment'],
+        ['Date', payoutDate],
+        ['Amount Paid', `${fmtMoney(taxPaid)} ETB`],
+        ['Reference / Note', log.expense_note || 'Income tax payment'],
+      ],
+      theme: 'plain',
+      headStyles: { fillColor: [248, 250, 252], textColor: [51, 65, 85], fontStyle: 'bold', fontSize: 8.5 },
+      bodyStyles: { fontSize: 9.5, textColor: [17, 24, 39], lineColor: [226, 232, 240], lineWidth: 0.2 },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 55 }, 1: { cellWidth: 125 } },
+      margin: { left: 15, right: 15 },
+    });
+    const dateStr = log.payout_date ? log.payout_date.split('T')[0] : 'Latest';
+    doc.save(`Tax_Payment_${dateStr}_${log.id || 'receipt'}.pdf`);
+    return;
+  }
+
+  if (isExpense) {
+    const deductions = Math.abs(parseFloat(log.operational_deductions || 0));
+    const category = Number(log.production_deductions || 0) > 0 ? 'Video Production' : 'Server & Database Hosting';
+    doc.autoTable({
+      startY: 36,
+      head: [['ITEM', 'DETAILS']],
+      body: [
+        ['Record Type', 'Operating Expense'],
+        ['Date', payoutDate],
+        ['Category', category],
+        ['Amount', `-${fmtMoney(deductions)} ETB`],
+        ['Note', log.expense_note || 'Operating expense'],
+      ],
+      theme: 'plain',
+      headStyles: { fillColor: [248, 250, 252], textColor: [51, 65, 85], fontStyle: 'bold', fontSize: 8.5 },
+      bodyStyles: { fontSize: 9.5, textColor: [17, 24, 39], lineColor: [226, 232, 240], lineWidth: 0.2 },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 55 }, 1: { cellWidth: 125 } },
+      margin: { left: 15, right: 15 },
+    });
+    const dateStr = log.payout_date ? log.payout_date.split('T')[0] : 'Latest';
+    doc.save(`Expense_${dateStr}_${log.id || 'record'}.pdf`);
+    return;
+  }
+
+  // Payout breakdown (supports both live 15% per-stream payouts and historical 0% rows)
   const prodGross = parseFloat(log.products_gross || 0);
   const clubGross = parseFloat(log.club_gross || 0);
   const mealGross = parseFloat(log.meal_plan_gross || log.meal_gross || 0);
-  const deductions = parseFloat(log.operational_deductions || 0);
-  const netProfit = parseFloat(log.net_profit || 0);
-  const coachShare = parseFloat(log.coach_share || 0);
-  const dagmawiShare = parseFloat(log.dagmawi_share || 0);
-  const isMealMature = (log.meal_plan_stage === 'mature_35_65' || log.meal_stage === 'mature_35_65');
+  const grossTotal = parseFloat(log.gross_revenue || prodGross + clubGross + mealGross);
+  const effectiveProdGross = prodGross || (grossTotal > 0 && !clubGross && !mealGross ? grossTotal : 0);
 
-  const effectiveProdGross = (prodGross || (grossTotal > 0 && !clubGross && !mealGross ? grossTotal : 0));
-  const prodNet = Math.max(0, effectiveProdGross - deductions);
+  const deductions = Math.abs(parseFloat(log.operational_deductions || 0));
+  const taxRate = parseFloat(log.tax_rate || 0);
+  const taxPctLabel = taxRate > 0 ? `${Math.round(taxRate * 100)}%` : '0%';
 
-  const tableBody = isExpense
-    ? [
-        ['Settlement Type', 'OPERATING EXPENSE RECORD'],
-        ['Recorded Date', payoutDate],
-        ['Expense Category', log.production_deductions > 0 ? 'Product & Video Production' : 'Servers, Database & Infrastructure'],
-        ['Deduction Amount', `-${deductions.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Memo / Description', log.expense_note || 'Platform operating expense'],
-      ]
-    : [
-        ['Settlement Date', payoutDate],
-        ['Stream A: Digital Products (Gross)', `${effectiveProdGross.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Stream B: Transformation Club (Gross)', `${clubGross.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Stream C: Meal Plan Automation (Gross)', `${mealGross.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Total Gross Revenue Pool', `${grossTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Allowable Operational Deductions', deductions > 0 ? `-${deductions.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB` : '0.00 ETB'],
-        ['Net Distributable Revenue', `${netProfit.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Coach Hilawe Semma Entitlement', `${coachShare.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-        ['Dagmawi Tewodros Entitlement', `${dagmawiShare.toLocaleString('en-US', { minimumFractionDigits: 2 })} ETB`],
-      ];
+  const prodTax =
+    log.products_tax_withheld !== undefined
+      ? parseFloat(log.products_tax_withheld || 0)
+      : Math.round(effectiveProdGross * taxRate * 100) / 100;
+  const clubTax =
+    log.club_tax_withheld !== undefined
+      ? parseFloat(log.club_tax_withheld || 0)
+      : Math.round(clubGross * taxRate * 100) / 100;
+  const mealTax =
+    log.meal_tax_withheld !== undefined
+      ? parseFloat(log.meal_tax_withheld || 0)
+      : Math.round(mealGross * taxRate * 100) / 100;
+  const totalTax =
+    log.tax_withheld !== undefined && parseFloat(log.tax_withheld || 0) > 0
+      ? parseFloat(log.tax_withheld)
+      : Math.round((prodTax + clubTax + mealTax) * 100) / 100;
+
+  const prodAfterTax = Math.max(0, effectiveProdGross - prodTax);
+  const clubAfterTax = Math.max(0, clubGross - clubTax);
+  const mealAfterTax = Math.max(0, mealGross - mealTax);
+  const totalAfterTax = prodAfterTax + clubAfterTax + mealAfterTax;
+
+  const prodNet = Math.max(0, prodAfterTax - deductions);
+  const clubNet = clubAfterTax;
+  const mealNet = mealAfterTax;
+
+  const isClubMature = log.club_stage === 'mature_65_35';
+  const isMealMature = log.meal_plan_stage === 'mature_35_65' || log.meal_stage === 'mature_35_65';
+  const clubCoachRate = isClubMature ? 0.65 : 0.60;
+  const mealCoachRate = isMealMature ? 0.65 : 0.60;
+
+  const prodCoach = Math.round(prodNet * 0.70 * 100) / 100;
+  const prodDag = Math.round((prodNet - prodCoach) * 100) / 100;
+  const clubCoach = Math.round(clubNet * clubCoachRate * 100) / 100;
+  const clubDag = Math.round((clubNet - clubCoach) * 100) / 100;
+  const mealCoach = Math.round(mealNet * mealCoachRate * 100) / 100;
+  const mealDag = Math.round((mealNet - mealCoach) * 100) / 100;
+
+  // Prefer stored partner shares when rendering archived DB rows so historical overrides stay exact
+  const finalCoach = log.coach_share !== undefined ? parseFloat(log.coach_share) : Math.round((prodCoach + clubCoach + mealCoach) * 100) / 100;
+  const finalDag = log.dagmawi_share !== undefined ? parseFloat(log.dagmawi_share) : Math.round((prodDag + clubDag + mealDag) * 100) / 100;
+  const finalNetPool = Math.round((finalCoach + finalDag) * 100) / 100;
+
+  // Section 1: Stream-by-Stream Revenue, Tax & Expenses
+  let y = 36;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`1. STREAM-BY-STREAM REVENUE, ${taxPctLabel} TAX & EXPENSES`, 15, y);
 
   doc.autoTable({
-    startY: 86,
-    head: [['PARAMETER / LINE ITEM', 'SETTLEMENT SPECIFICATION']],
-    body: tableBody,
-    theme: 'striped',
-    headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], font: 'helvetica', fontStyle: 'bold', fontSize: 9 },
-    bodyStyles: { font: 'helvetica', fontSize: 8.5, textColor: [30, 41, 59] },
-    alternateRowStyles: { fillColor: [241, 245, 249] },
+    startY: y + 3,
+    head: [['REVENUE STREAM', 'GROSS (ETB)', `${taxPctLabel} TAX HOLD`, 'AFTER TAX', 'EXPENSES', 'NET TO SPLIT']],
+    body: [
+      ['Digital Products (70/30)', fmtMoney(effectiveProdGross), prodTax > 0 ? `-${fmtMoney(prodTax)}` : '0.00', fmtMoney(prodAfterTax), deductions > 0 ? `-${fmtMoney(deductions)}` : '0.00', fmtMoney(prodNet)],
+      [`Transformation Club (${isClubMature ? '65/35' : '60/40'})`, fmtMoney(clubGross), clubTax > 0 ? `-${fmtMoney(clubTax)}` : '0.00', fmtMoney(clubAfterTax), '0.00', fmtMoney(clubNet)],
+      [`Custom Meal Plans (${isMealMature ? '65/35' : '60/40'})`, fmtMoney(mealGross), mealTax > 0 ? `-${fmtMoney(mealTax)}` : '0.00', fmtMoney(mealAfterTax), '0.00', fmtMoney(mealNet)],
+      ['Total', fmtMoney(grossTotal), totalTax > 0 ? `-${fmtMoney(totalTax)}` : '0.00', fmtMoney(totalAfterTax), deductions > 0 ? `-${fmtMoney(deductions)}` : '0.00', fmtMoney(finalNetPool)],
+    ],
+    theme: 'plain',
+    headStyles: { fillColor: [248, 250, 252], textColor: [51, 65, 85], fontStyle: 'bold', fontSize: 7.5 },
+    bodyStyles: { fontSize: 8.5, textColor: [17, 24, 39], lineColor: [226, 232, 240], lineWidth: 0.2 },
     columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 70 },
-      1: { cellWidth: 110 },
+      0: { cellWidth: 48 },
+      1: { halign: 'right', cellWidth: 26 },
+      2: { halign: 'right', cellWidth: 26, textColor: [185, 28, 28] },
+      3: { halign: 'right', cellWidth: 26 },
+      4: { halign: 'right', cellWidth: 26, textColor: [185, 28, 28] },
+      5: { halign: 'right', cellWidth: 28, fontStyle: 'bold' },
     },
+    didParseCell(data) {
+      if (data.section === 'body' && data.row.index === 3) {
+        data.cell.styles.fillColor = [241, 245, 249];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+    margin: { left: 15, right: 15 },
   });
 
-  let currentY = doc.lastAutoTable.finalY + 12;
+  y = doc.lastAutoTable.finalY + 4;
+  if (log.carryover_excluded > 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`* Excludes the unsettled ${fmtMoney(log.carryover_excluded)} ETB October bank-gap hold.`, 15, y);
+    y += 6;
+  } else {
+    y += 4;
+  }
 
-  // Memo & Audit Note Block
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(15, currentY, 180, 22, 2, 2, 'FD');
-  doc.setTextColor(71, 85, 105);
+  // Section 2: Deductible Expenses Breakdown
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('OFFICIAL MEMO & TRANSACTION REFERENCE:', 20, currentY + 7);
-  doc.setFont('helvetica', 'italic');
   doc.setFontSize(8.5);
-  doc.text(log.expense_note || 'Standard partnership revenue settlement and payout reconciliation.', 20, currentY + 14);
+  doc.setTextColor(51, 65, 85);
+  doc.text('2. DEDUCTIBLE EXPENSES BREAKDOWN', 15, y);
 
-  currentY += 34;
+  const expenseRows =
+    Array.isArray(log.expense_items) && log.expense_items.length > 0
+      ? log.expense_items.map((item) => [
+          item.id ? `#${item.id}` : '—',
+          item.title || 'Operating Expense',
+          item.detail || '',
+          `-${fmtMoney(item.amount)}`,
+        ])
+      : [
+          ['—', 'Operating Expenses (Servers, Database & Production)', log.expense_note || '', deductions > 0 ? `-${fmtMoney(deductions)}` : '0.00'],
+        ];
+  expenseRows.push(['', 'Total Expenses', '', deductions > 0 ? `-${fmtMoney(deductions)}` : '0.00']);
 
-  // Legal & Audit Compliance Confirmation
+  doc.autoTable({
+    startY: y + 3,
+    head: [['REF', 'EXPENSE ITEM', 'DETAILS', 'AMOUNT (ETB)']],
+    body: expenseRows,
+    theme: 'plain',
+    headStyles: { fillColor: [248, 250, 252], textColor: [51, 65, 85], fontStyle: 'bold', fontSize: 7.5 },
+    bodyStyles: { fontSize: 8.5, textColor: [17, 24, 39], lineColor: [226, 232, 240], lineWidth: 0.2 },
+    columnStyles: {
+      0: { cellWidth: 16 },
+      1: { cellWidth: 58 },
+      2: { cellWidth: 74, textColor: [71, 85, 105] },
+      3: { halign: 'right', cellWidth: 32, textColor: [185, 28, 28] },
+    },
+    didParseCell(data) {
+      if (data.section === 'body' && data.row.index === expenseRows.length - 1) {
+        data.cell.styles.fillColor = [248, 250, 252];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+    margin: { left: 15, right: 15 },
+  });
+
+  y = doc.lastAutoTable.finalY + 8;
+
+  // Section 3: Exact Partner Split by Stream
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
-  doc.text('AUDIT CONFIRMATION & SETTLEMENT RECONCILIATION', 15, currentY);
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`3. EXACT PARTNER SPLIT BY STREAM (AFTER ${taxPctLabel} TAX & EXPENSES)`, 15, y);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
-    'This statement certifies the official revenue distribution across active partnership streams. All figures are audited directly against verifiable transaction ledgers, platform records, and confirmed partner accounts.',
-    15,
-    currentY + 6,
-    { maxWidth: 180 }
-  );
+  const coachPct = finalNetPool > 0 ? ((finalCoach / finalNetPool) * 100).toFixed(2) : '67.95';
+  const dagPct = finalNetPool > 0 ? ((finalDag / finalNetPool) * 100).toFixed(2) : '32.05';
 
-  // Signatures Placeholders
-  currentY += 28;
-  doc.setDrawColor(203, 213, 225);
-  doc.line(15, currentY, 90, currentY);
-  doc.line(110, currentY, 185, currentY);
+  doc.autoTable({
+    startY: y + 3,
+    head: [['STREAM', 'NET POOL', 'SPLIT', 'COACH HILAWE (ETB)', 'DAGMAWI (ETB)']],
+    body: [
+      ['Digital Products', fmtMoney(prodNet), '70% / 30%', fmtMoney(prodCoach), fmtMoney(prodDag)],
+      ['Transformation Club', fmtMoney(clubNet), isClubMature ? '65% / 35%' : '60% / 40%', fmtMoney(clubCoach), fmtMoney(clubDag)],
+      ['Custom Meal Plans', fmtMoney(mealNet), isMealMature ? '65% / 35%' : '60% / 40%', fmtMoney(mealCoach), fmtMoney(mealDag)],
+      ['Final Take-Home Payout', fmtMoney(finalNetPool), `${coachPct}% / ${dagPct}%`, `${fmtMoney(finalCoach)} ETB`, `${fmtMoney(finalDag)} ETB`],
+    ],
+    theme: 'plain',
+    headStyles: { fillColor: [248, 250, 252], textColor: [51, 65, 85], fontStyle: 'bold', fontSize: 7.5 },
+    bodyStyles: { fontSize: 8.5, textColor: [17, 24, 39], lineColor: [226, 232, 240], lineWidth: 0.2 },
+    columnStyles: {
+      0: { cellWidth: 48 },
+      1: { halign: 'right', cellWidth: 30 },
+      2: { halign: 'right', cellWidth: 30 },
+      3: { halign: 'right', cellWidth: 36 },
+      4: { halign: 'right', cellWidth: 36 },
+    },
+    didParseCell(data) {
+      if (data.section === 'body' && data.row.index === 3) {
+        data.cell.styles.fillColor = [241, 245, 249];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+    margin: { left: 15, right: 15 },
+  });
 
+  y = doc.lastAutoTable.finalY + 8;
+
+  // Section 4: Final Settlement Summary Boxes
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(30, 41, 59);
-  doc.text('Dagmawi Tewodros', 15, currentY + 6);
-  doc.text('Coach Hilawe Semma', 110, currentY + 6);
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text('4. FINAL SETTLEMENT SUMMARY', 15, y);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
-  doc.setTextColor(100, 116, 139);
-  doc.text('Digital Systems Partner (Signed)', 15, currentY + 11);
-  doc.text('Content & Brand Partner (Signed)', 110, currentY + 11);
+  const boxY = y + 3;
+  const boxW = 57;
+  const boxH = 22;
+  const boxes = [
+    {
+      label: 'COACH HILAWE TAKE-HOME',
+      amount: `${fmtMoney(finalCoach)} ETB`,
+      detail: `${fmtMoney(prodCoach)} + ${fmtMoney(clubCoach)} + ${fmtMoney(mealCoach)}`,
+      highlight: true,
+      red: false,
+    },
+    {
+      label: 'DAGMAWI TAKE-HOME',
+      amount: `${fmtMoney(finalDag)} ETB`,
+      detail: `${fmtMoney(prodDag)} + ${fmtMoney(clubDag)} + ${fmtMoney(mealDag)}`,
+      highlight: true,
+      red: false,
+    },
+    {
+      label: `${taxPctLabel} INCOME TAX RESERVE`,
+      amount: `${fmtMoney(totalTax)} ETB`,
+      detail: `${fmtMoney(prodTax)} + ${fmtMoney(clubTax)} + ${fmtMoney(mealTax)}`,
+      highlight: false,
+      red: true,
+    },
+  ];
 
-  // Save Document
+  boxes.forEach((b, idx) => {
+    const bx = 15 + idx * (boxW + 4.5);
+    doc.setFillColor(b.highlight ? 241 : 248, 245, b.highlight ? 249 : 250);
+    doc.setDrawColor(b.highlight ? 15 : 203, b.highlight ? 23 : 213, b.highlight ? 42 : 225);
+    doc.setLineWidth(b.highlight ? 0.5 : 0.3);
+    doc.roundedRect(bx, boxY, boxW, boxH, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    doc.text(b.label, bx + 3.5, boxY + 5.5);
+
+    doc.setFontSize(11.5);
+    if (b.red) doc.setTextColor(185, 28, 28);
+    else doc.setTextColor(15, 23, 42);
+    doc.text(b.amount, bx + 3.5, boxY + 13);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(b.detail, bx + 3.5, boxY + 18.5);
+  });
+
+  if (log.expense_note) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Note: ${log.expense_note}`, 15, boxY + boxH + 7, { maxWidth: 180 });
+  }
+
   const dateStr = log.payout_date ? log.payout_date.split('T')[0] : 'Latest';
-  doc.save(`Partnership_Settlement_${dateStr}_${log.id || 'statement'}.pdf`);
+  doc.save(`Payout_Tax_Summary_${dateStr}_${log.id || 'draft'}.pdf`);
 }
 
 /**
